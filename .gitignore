@@ -30,3 +30,16 @@ Thumbs.db
 *.key
 *.key.pem
 updater-private*
+
+# Local web server data, quarantine and generated distribution
+.codedeck-web/
+.codedeck-quarantine/
+web-release/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.cert.pem
+server.lock
+
+# GPUI build outputs
+gpui/target/

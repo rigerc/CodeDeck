@@ -6,6 +6,7 @@ import type { Editor, Project, ProjectCommand } from "../../shared/types/models"
 type ProjectCardProps = {
   project: Project;
   editor?: Editor;
+  sizeLabel?: string;
   onOpenDetails: () => void;
   onOpenEditor: () => void;
   onOpenTodos: () => void;
@@ -16,6 +17,7 @@ type ProjectCardProps = {
 export function ProjectCard({
   project,
   editor,
+  sizeLabel,
   onOpenDetails,
   onOpenEditor,
   onOpenTodos,
@@ -72,6 +74,7 @@ export function ProjectCard({
         <span className="project-card__title">
           <strong className="project-name selectable-text" onClick={(event) => event.stopPropagation()}>{project.name}</strong>
           <small title={project.path}>{project.path}</small>
+          {sizeLabel && <small className="project-size-label">{t("Größe", "Size")}: {sizeLabel}</small>}
           {project.description && <span>{project.description}</span>}
         </span>
       </div>

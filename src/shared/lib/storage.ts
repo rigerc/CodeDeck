@@ -1,3 +1,4 @@
+import { isWebRuntime, webInitialData } from "./web";
 import type { AppData, CustomProjectTemplate, Editor, ProjectCommand, ProjectTodo } from "../types/models";
 import { suggestBuildCommand, suggestDevPort, suggestRunCommand } from "./projectRuntime";
 
@@ -259,6 +260,7 @@ export function normalizeData(input: unknown, imported = false): AppData {
 }
 
 export function loadData(): AppData {
+  if (isWebRuntime()) return webInitialData() ?? createDefaultData();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     return raw ? normalizeData(JSON.parse(raw)) : createDefaultData();

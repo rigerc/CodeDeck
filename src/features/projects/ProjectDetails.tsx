@@ -30,6 +30,8 @@ type ProjectDetailsProps = {
   onOpenProjectUrl: (project: Project) => void;
   onRefreshInspection: (project: Project) => Promise<ProjectInspection | undefined>;
   onOpenGitHubSettings: () => void;
+  onOpenStorage?: () => void;
+  sizeLabel?: string;
   onSuccess: (message: string) => void;
   onError: (message: string) => void;
 };
@@ -54,6 +56,8 @@ export function ProjectDetails({
   onOpenProjectUrl,
   onRefreshInspection,
   onOpenGitHubSettings,
+  onOpenStorage,
+  sizeLabel,
   onSuccess,
   onError,
 }: ProjectDetailsProps) {
@@ -233,6 +237,7 @@ export function ProjectDetails({
           <button className={tab === "commands" ? "active" : ""} onClick={() => setTab("commands")} type="button">{t("Commands", "Commands")} <span>{project.commands.length}</span></button>
           <button className={tab === "git" ? "active" : ""} onClick={() => setTab("git")} type="button">Git</button>
           <button className={tab === "github" ? "active" : ""} onClick={() => setTab("github")} type="button">GitHub</button>
+          {onOpenStorage && <button type="button" onClick={onOpenStorage}>{t("Speicher", "Storage")}{sizeLabel ? ` · ${sizeLabel}` : ""}</button>}
           <button className={tab === "edit" ? "active" : ""} onClick={() => setTab("edit")} type="button">{t("Bearbeiten", "Edit")}</button>
         </nav>
 

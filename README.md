@@ -1,3 +1,7 @@
+## GPUI migration preview
+
+A native GPUI Kit desktop client and experimental browser/WASM frontend have been added under `gpui/`. They use the existing shared local/LAN server and SQLite data. The original React and Tauri interfaces remain available while feature parity and platform validation are completed. See [GPUI migration and build guide](docs/gpui-migration.md) for requirements, startup instructions, and current limitations.
+
 <p align="center">
   <img src="public/icon.png" alt="CodeDeck logo" width="96" height="96">
 </p>
@@ -149,6 +153,19 @@ pnpm dev
 ```
 
 The frontend-only version is useful for interface work. Filesystem dialogs, process execution, IDE launching, system tray integration, and other native features require the Tauri application.
+
+### Local browser and LAN preview
+
+The shared web dashboard adds host project management, Git, process logs, persistent SQLite configuration, storage scans and reviewed cleanup. It is a standalone Node.js 24 service serving the existing React frontend.
+
+```bash
+pnpm web:build
+pnpm web:start --root /absolute/path/to/projects
+```
+
+Open `http://127.0.0.1:8765`, or use **Shared dashboard** from the native app. To enable authenticated LAN access over HTTPS, see the [web mode setup and security guide](docs/web-mode.md). Never publish this privileged local service on the public internet. The original desktop mode remains available; export/import its configuration into shared mode to migrate.
+
+[Storage management and cleanup](docs/pages/storage.md) · [Implementation status and verification](IMPLEMENTATION_STATUS.md)
 
 ### Checks and production build
 

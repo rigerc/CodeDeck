@@ -1,3 +1,4 @@
+import { isWebRuntime, pickHostDirectory, webRpc } from "./web";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -14,7 +15,7 @@ import type {
 } from "../types/models";
 
 export const isTauri = () =>
-  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  typeof window !== "undefined" && !isWebRuntime() && "__TAURI_INTERNALS__" in window;
 
 export const setApplicationLanguage = (language: "de" | "en") =>
   call<void>("set_application_language", { language });
@@ -23,6 +24,7 @@ const runtimeText = (german: string, english: string) =>
   typeof document !== "undefined" && document.documentElement.lang === "en" ? english : german;
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  if (isWebRuntime()) return webRpc<T>(command, args);
   if (!isTauri()) {
     throw new Error(runtimeText("Diese Aktion ist nur in der Desktop-App verfügbar.", "This action is only available in the desktop app."));
   }
@@ -30,6 +32,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 }
 
 export async function chooseDirectory(defaultPath?: string) {
+  if (isWebRuntime()) return pickHostDirectory(defaultPath);
   if (!isTauri()) return null;
   const selected = await open({
     directory: true,
@@ -178,6 +181,7 @@ export const startProcess = (
   env: Record<string, string> = {},
   label = command,
   notifyOnExit = false,
+  metadata?: { commandId?: string; workspaceId?: string; confirmTrusted?: boolean },
 ) =>
   call<{ pid: number }>("start_process", {
     runId,
@@ -187,6 +191,7 @@ export const startProcess = (
     env,
     label,
     notifyOnExit,
+    ...(isWebRuntime() ? metadata : {}),
   });
 
 export const stopProcess = (pid: number) =>
@@ -215,3 +220,5 @@ export function onProcessExit(
     handler(event.payload),
   );
 }
+
+export const openSharedWebWindow = (url: string) => call<void>("open_shared_web_window", { url });

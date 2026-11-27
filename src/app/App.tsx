@@ -8,6 +8,8 @@ import { ProjectScanModal } from "../features/projects/ProjectScanModal";
 import { ProjectTodosModal } from "../features/projects/ProjectTodosModal";
 import { SettingsPanel, type SettingsSection } from "../features/settings/SettingsPanel";
 import { UpdateModal } from "../features/updates/UpdateModal";
+import { StoragePanel, bytes } from "../features/storage/StoragePanel";
+import { isWebRuntime, saveWebData, subscribeWebState, uploadConfiguration, downloadConfiguration, webRequest } from "../shared/lib/web";
 import { WorkspacesPanel } from "../features/workspaces/WorkspacesPanel";
 import { Icon } from "../shared/components/Icon";
 import { ToastStack, type Toast } from "../shared/components/ToastStack";
@@ -26,6 +28,7 @@ import {
   onProcessExit,
   onProcessOutput,
   openTarget,
+  openSharedWebWindow,
   openTerminal,
   readTextFile,
   setApplicationLanguage,
@@ -141,6 +144,10 @@ export function App() {
   const [scanOpen, setScanOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection>("general");
+  const [storageOpen, setStorageOpen] = useState(false);
+  const [storageFocus, setStorageFocus] = useState<string>();
+  const [projectSizes, setProjectSizes] = useState<Record<string, string>>({});
+  const [webError, setWebError] = useState("");
   const [workspacesOpen, setWorkspacesOpen] = useState(false);
   const [processesOpen, setProcessesOpen] = useState(false);
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
@@ -267,9 +274,35 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (isWebRuntime()) { saveWebData(data); return; }
     const timer = window.setTimeout(() => saveData(data), 200);
     return () => window.clearTimeout(timer);
   }, [data]);
+
+  useEffect(() => {
+    if (!isWebRuntime()) return;
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const sizes = await webRequest<{projectId:string; logicalBytes:number; partial:boolean}[]>("/storage/summary");
+        if (!cancelled) setProjectSizes(Object.fromEntries(sizes.map(s => [s.projectId, `${bytes(s.logicalBytes)}${s.partial ? " (partial)" : ""}`])));
+      } catch { /* connection status is handled by the state subscription */ }
+    };
+    void refresh(); const timer = window.setInterval(() => void refresh(), 5000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [storageOpen]);
+
+  useEffect(() => {
+    if (!isWebRuntime()) return;
+    return subscribeWebState(normalizeData, (remote, processes) => {
+      setData(current => {
+        if (remote) return remote;
+        const pending = current.processHistory.filter(p => p.status === "starting" && !processes.some(r => r.id === p.id));
+        const next = [...pending, ...processes];
+        return JSON.stringify(current.processHistory) === JSON.stringify(next) ? current : {...current, processHistory: next};
+      });
+    }, setWebError);
+  }, []);
 
   useEffect(() => {
     const availableKeys = new Set(availableTechnologies.map((technology) => technology.label.toLowerCase()));
@@ -290,7 +323,7 @@ export function App() {
 
   useEffect(() => {
     const needsRepair = data.editors.some(editorNeedsPathRepair);
-    if (startupIdeScanStarted.current || (!needsRepair && data.settings.ideDetectionComplete) || !isTauri()) return;
+    if (startupIdeScanStarted.current || (!needsRepair && data.settings.ideDetectionComplete) || (!isTauri() && !isWebRuntime())) return;
     startupIdeScanStarted.current = true;
 
     void detectEditors()
@@ -344,6 +377,7 @@ export function App() {
   }, [data.settings.theme]);
 
   useEffect(() => {
+    if (isWebRuntime()) return;
     let unlistenOutput: () => void = () => {};
     let unlistenExit: () => void = () => {};
 
@@ -551,7 +585,7 @@ export function App() {
 
   async function runProjectCommand(project: Project, command: ProjectCommand, workspaceId?: string) {
     let safeCommand = command;
-    if (data.settings.confirmImportedCommands && command.imported && !command.trusted) {
+    if ((data.settings.confirmImportedCommands || isWebRuntime()) && command.imported && !command.trusted) {
       const confirmed = window.confirm(t(`Dieser Command wurde importiert und noch nicht bestätigt:\n\n${command.command}\n\nNur starten, wenn du dem Inhalt vertraust.`, `This command was imported and has not been trusted yet:\n\n${command.command}\n\nOnly run it if you trust its contents.`));
       if (!confirmed) return;
       safeCommand = { ...command, trusted: true };
@@ -583,6 +617,7 @@ export function App() {
         safeCommand.env,
         safeCommand.label,
         data.settings.notifyOnCommandCompletion,
+        { commandId: safeCommand.id, workspaceId, confirmTrusted: safeCommand.trusted === true && safeCommand.imported === true },
       );
       setData((current) => ({
         ...current,
@@ -747,14 +782,15 @@ export function App() {
 
   async function exportConfiguration() {
     try {
-      const path = await chooseExportPath();
-      if (!path) return;
       const exportData = {
         ...data,
         settings: Object.fromEntries(Object.entries(data.settings).filter(([key]) => key !== "githubToken")),
         processHistory: data.processHistory.filter((process) => !["starting", "running", "stopping"].includes(process.status)),
         exportedAt: new Date().toISOString(),
       };
+      if (isWebRuntime()) { downloadConfiguration(exportData); pushToast("success", t("Konfiguration exportiert", "Configuration exported")); return; }
+      const path = await chooseExportPath();
+      if (!path) return;
       await writeTextFile(path, JSON.stringify(exportData, null, 2));
       pushToast("success", t("Konfiguration exportiert", "Configuration exported"), path);
     } catch (error) {
@@ -764,9 +800,9 @@ export function App() {
 
   async function importConfiguration() {
     try {
-      const path = await chooseConfigFile();
-      if (!path) return;
-      const contents = await readTextFile(path);
+      const path = isWebRuntime() ? null : await chooseConfigFile();
+      const contents = isWebRuntime() ? await uploadConfiguration() : path ? await readTextFile(path) : null;
+      if (contents === null) return;
       const parsed = JSON.parse(contents) as unknown;
       const imported = normalizeData(parsed, true);
       imported.settings.githubToken = data.settings.githubToken;
@@ -806,6 +842,11 @@ export function App() {
               <span>{t("Startsets", "Launch sets")}</span>
               {data.workspaces.length > 0 && <small>{data.workspaces.length}</small>}
             </button>
+            <button className="main-nav__item" type="button" onClick={() => {
+              if (isWebRuntime()) { setStorageFocus(undefined); setStorageOpen(true); }
+              else if (isTauri()) { const url = window.prompt(t("Lokale CodeDeck-Serveradresse", "Local CodeDeck server address"), "http://127.0.0.1:8765"); if(url) void openSharedWebWindow(url).catch(e=>pushToast("error", t("Serverfenster konnte nicht geöffnet werden", "Could not open shared server window"), errorMessage(e))); }
+              else pushToast("info", "Start the local CodeDeck web server first.");
+            }}><Icon name="archive"/><span>{isWebRuntime()?t("Speicher", "Storage"):t("Gemeinsames Dashboard", "Shared dashboard")}</span></button>
           </nav>
 
           <div className="app-header__actions">
@@ -969,6 +1010,7 @@ export function App() {
                 <ProjectCard
                   key={project.id}
                   project={project}
+                  sizeLabel={projectSizes[project.id]}
                   editor={editorById.get(project.preferredEditorId ?? "")}
                   onOpenDetails={() => setSelectedProjectId(project.id)}
                   onOpenEditor={() => void openProjectEditor(project)}
@@ -1025,8 +1067,11 @@ export function App() {
         onChooseCandidate={(candidate) => { setScanOpen(false); void addCandidate(candidate); }}
         onError={(message) => pushToast("error", t("Scan fehlgeschlagen", "Scan failed"), message)}
       />
+      {isWebRuntime() && <StoragePanel open={storageOpen} onClose={() => setStorageOpen(false)} projects={data.projects} focusProjectId={storageFocus}/> }
       <ProjectDetails
         project={selectedProject}
+        sizeLabel={selectedProject ? projectSizes[selectedProject.id] : undefined}
+        onOpenStorage={isWebRuntime() && selectedProject ? () => { setStorageFocus(selectedProject.id); setSelectedProjectId(undefined); setStorageOpen(true); } : undefined}
         editors={data.editors}
         githubToken={data.settings.githubToken}
         onClose={() => setSelectedProjectId(undefined)}
@@ -1106,6 +1151,7 @@ export function App() {
         onClose={() => { if (!updateInstalling) setUpdateOpen(false); }}
         onInstall={() => void installAvailableUpdate()}
       />
+      {webError && <aside className="web-connection-warning" role="alert">{webError} <button type="button" onClick={() => setWebError("")}>Dismiss</button></aside>}
       <ToastStack toasts={toasts} onDismiss={(id) => setToasts((current) => current.filter((toast) => toast.id !== id))} />
       </div>
     </I18nProvider>

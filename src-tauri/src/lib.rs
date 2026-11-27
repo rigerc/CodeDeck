@@ -72,6 +72,28 @@ fn set_application_language(app: tauri::AppHandle, language: String) -> Result<(
     Ok(())
 }
 
+// The shared web window is deliberately excluded from the native capability file.
+#[tauri::command]
+fn open_shared_web_window(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let parsed = tauri::Url::parse(&url).map_err(|e| e.to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !matches!(parsed.host_str(), Some("127.0.0.1") | Some("localhost"))
+        || !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("Use a loopback HTTP(S) URL for the local CodeDeck server.".into());
+    }
+    if let Some(window) = app.get_webview_window("shared-web") {
+        window.navigate(parsed).map_err(|e| e.to_string())?;
+        window.show().map_err(|e| e.to_string())?;
+        window.set_focus().map_err(|e| e.to_string())?;
+    } else {
+        tauri::WebviewWindowBuilder::new(&app, "shared-web", tauri::WebviewUrl::External(parsed))
+            .title("CodeDeck — Shared dashboard")
+            .inner_size(1320.0, 860.0)
+            .build().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -138,6 +160,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             set_application_language,
+            open_shared_web_window,
             commands::projects::create_project_from_template,
             commands::projects::clone_repository,
             commands::projects::inspect_project,
