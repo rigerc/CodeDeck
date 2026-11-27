@@ -68,8 +68,9 @@ fn registration(state: &Value, path: String, name: String) -> Result<Value, Stri
 mod native {
     use super::*;
     use reqwest::blocking::Client;
+    use std::io::{BufRead, BufReader};
+    use std::sync::{mpsc, OnceLock};
     use std::time::Duration;
-    use std::sync::OnceLock;
     static CLIENT: OnceLock<Client> = OnceLock::new();
 
     pub fn validate_origin(input: &str) -> Result<String, String> {
@@ -80,9 +81,48 @@ mod native {
         Ok(u.origin().ascii_serialization())
     }
 
+    fn client() -> Result<Client, String> {
+        if let Some(client) = CLIENT.get() { return Ok(client.clone()); }
+        let client = Client::builder().timeout(Duration::from_secs(180)).connect_timeout(Duration::from_secs(5)).redirect(reqwest::redirect::Policy::none()).no_proxy().build().map_err(|e|e.to_string())?;
+        let _ = CLIENT.set(client.clone());
+        Ok(client)
+    }
+
+    pub fn subscribe(origin: String) -> Result<mpsc::Receiver<String>, String> {
+        let origin = validate_origin(&origin)?;
+        let (tx, rx) = mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            loop {
+                let run = (|| -> Result<(), String> {
+                    let c = client()?;
+                    let s: Value = c.get(format!("{origin}/api/v1/session")).send().map_err(|e|e.to_string())?.json().map_err(|e|e.to_string())?;
+                    let token = s["token"].as_str().ok_or("Invalid session")?;
+                    let resp = c.get(format!("{origin}/api/v1/events")).header("X-CodeDeck-Token", token).send().map_err(|e|e.to_string())?;
+                    if !resp.status().is_success() { return Err("SSE unavailable".into()); }
+                    let mut reader = BufReader::new(resp);
+                    let mut line = String::new();
+                    let mut event = String::new();
+                    loop {
+                        line.clear();
+                        let n = reader.read_line(&mut line).map_err(|e|e.to_string())?;
+                        if n == 0 { return Err("SSE closed".into()); }
+                        let l = line.trim_end_matches(['\r','\n']);
+                        if l.is_empty() {
+                            if !event.is_empty() { let _ = tx.send(event.clone()); event.clear(); }
+                        } else if let Some(e) = l.strip_prefix("event: ") { event = e.to_string(); }
+                        else if let Some(_d) = l.strip_prefix("data: ") { if event.is_empty() { event = "message".into(); } }
+                    }
+                })();
+                if tx.send("__reconnect__".into()).is_err() { break; }
+                if let Err(_e) = run { std::thread::sleep(Duration::from_secs(3)); }
+            }
+        });
+        Ok(rx)
+    }
+
     pub fn execute(origin: String, action: Action) -> Result<Snapshot, String> {
         let origin = validate_origin(&origin)?;
-        let c = if let Some(client) = CLIENT.get(){client.clone()}else{let client=Client::builder().timeout(Duration::from_secs(180)).connect_timeout(Duration::from_secs(5)).redirect(reqwest::redirect::Policy::none()).no_proxy().build().map_err(|e|e.to_string())?;let _=CLIENT.set(client.clone());client};
+        let c = client()?;
         let request = |route: &str, method: reqwest::Method, token: &str, body: Option<Value>| -> Result<Value,String> {
             let mut r = c.request(method.clone(), format!("{origin}/api/v1{route}"));
             if !token.is_empty() { r = r.header("X-CodeDeck-Token", token); }
@@ -111,7 +151,7 @@ mod native {
     }
 }
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{execute,validate_origin};
+pub use native::{execute,validate_origin,subscribe};
 
 #[cfg(target_arch = "wasm32")]
 pub async fn execute(_origin: String, action: Action) -> Result<Snapshot, String> {

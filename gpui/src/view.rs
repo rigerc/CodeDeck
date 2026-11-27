@@ -33,14 +33,30 @@ fn heading(t:impl Into<SharedString>)->impl IntoElement { let text:SharedString=
 
 impl Dashboard {
     pub fn new(origin:String,window:&mut Window,cx:&mut Context<Self>)->Self {
-        let mut view=Self{origin,page:Page::Projects,snapshot:None,busy:false,status:"Connecting to CodeDeck server…".into(),directory:Value::Null,git:Value::Null,detail:Value::Null,plan:Value::Null,pending:None,_task:None,selected:BTreeSet::new(),_poll:None,search:cx.new(|cx|InputState::new(window,cx).placeholder("Search projects")),entry:cx.new(|cx|InputState::new(window,cx).placeholder("Command, todo, branch or commit message")),git_project:String::new(),discovered:Value::Null,_inputs:Vec::new()};
+        let mut view=Self{origin:origin.clone(),page:Page::Projects,snapshot:None,busy:false,status:"Connecting to CodeDeck server…".into(),directory:Value::Null,git:Value::Null,detail:Value::Null,plan:Value::Null,pending:None,_task:None,selected:BTreeSet::new(),_poll:None,search:cx.new(|cx|InputState::new(window,cx).placeholder("Search projects")),entry:cx.new(|cx|InputState::new(window,cx).placeholder("Command, todo, branch or commit message")),git_project:String::new(),discovered:Value::Null,_inputs:Vec::new()};
         view._inputs.push(cx.subscribe_in(&view.search,window,|_,_,event,_,cx|{if matches!(event,InputEvent::Change){cx.notify();}}));
         view._inputs.push(cx.subscribe_in(&view.entry,window,|_,_,event,_,cx|{if matches!(event,InputEvent::Change){cx.notify();}}));
         view.request(Action::Refresh,Response::Ordinary,cx);
         let executor=cx.background_executor().clone();
+        #[cfg(not(target_arch="wasm32"))]
+        let sse = api::subscribe(origin.clone()).ok();
+        #[cfg(target_arch="wasm32")]
+        let sse: Option<()> = None;
         view._poll=Some(cx.spawn(async move |this,cx| {
-            loop { executor.timer(Duration::from_secs(3)).await;
-                if this.update(cx,|v,cx| {if !v.busy && v.pending.is_none(){v.request(Action::Refresh,Response::Ordinary,cx);}}).is_err(){break;}
+            let mut ticks: u32 = 0;
+            loop {
+                executor.timer(Duration::from_secs(2)).await;
+                ticks = ticks.wrapping_add(1);
+                #[cfg(not(target_arch="wasm32"))]
+                let mut should_refresh = sse.is_none();
+                #[cfg(not(target_arch="wasm32"))]
+                if let Some(rx) = &sse { while rx.try_recv().is_ok() { should_refresh = true; } }
+                #[cfg(target_arch="wasm32")]
+                let mut should_refresh = true;
+                if ticks % 15 == 0 { should_refresh = true; } // 30s heartbeat fallback
+                if should_refresh {
+                    if this.update(cx,|v,cx| {if !v.busy && v.pending.is_none(){v.request(Action::Refresh,Response::Ordinary,cx);}}).is_err(){break;}
+                } else if this.update(cx,|_,_|{}).is_err() { break; }
             }
         }));view
     }
