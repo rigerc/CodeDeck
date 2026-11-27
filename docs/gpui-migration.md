@@ -2,6 +2,8 @@
 
 CodeDeck now includes a first Rust-native UI migration target using **GPUI Kit 0.11.0** (the Kit facade selects its compatible GPUI engine). Both native and experimental WASM clients use the same Rust view and call the existing local/LAN Node.js + SQLite backend. The backend remains the sole authority for filesystem access, managed processes, configuration and cleanup. React/Tauri remain compatibility targets until GPUI feature parity and platform tests pass. No database migration or destructive rewrite is required.
 
+The phased plan for making GPUI the only UI and removing React/Tauri is in [gpui-roadmap.md](gpui-roadmap.md).
+
 ## Run the native GPUI desktop client
 
 Install a current Rust toolchain, Cargo, Node.js 24 and the platform dependencies documented at <https://gpui-kit.com/docs/installation/>. Install Git if project Git operations are needed. Start the server in a separate terminal:
@@ -64,7 +66,7 @@ The GPUI client is still **partial parity**. Project editing/deletion/clone/temp
 
 ## Verification and release gates
 
-Executed in the source-editing environment: all seven Node backend test suites passed, including the GPUI MIME/CSP/path-isolation test and existing API/LAN/cleanup tests. JavaScript syntax checks passed for the new build script and loader and the updated server. The WASM test uses a minimal fixture module to verify HTTP delivery; it does not compile or run GPUI. Rust/Cargo and a graphical session were unavailable, so the GPUI source, Rust tests, native build, WASM build, and rendering are **not verified**. No compiled native binary, WASM payload, font files, or Rust lockfile are included. The previous React and Tauri build limitations remain.
+Executed on Linux (x86-64) on 2026-11-27: all seven Node backend test suites passed (`node --test tests/*.test.mjs`), including the GPUI MIME/CSP/path-isolation test and the API/LAN/cleanup tests. `cargo check --manifest-path gpui/Cargo.toml --all-targets` and `cargo test --manifest-path gpui/Cargo.toml --lib` passed (2/2 tests), and `cargo build --manifest-path gpui/Cargo.toml --release` produced a native binary. The WASM build, WASM runtime, fonts and rendering were **not** verified; the WASM test uses a minimal fixture module to check HTTP delivery only. Windows/macOS native builds and a graphical session were also not exercised. No `Cargo.lock`, WASM payload or font files are committed yet.
 
 Before replacing either compatibility client:
 

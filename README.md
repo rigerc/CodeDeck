@@ -1,6 +1,6 @@
 ## GPUI migration preview
 
-A native GPUI Kit desktop client and experimental browser/WASM frontend have been added under `gpui/`. They use the existing shared local/LAN server and SQLite data. The original React and Tauri interfaces remain available while feature parity and platform validation are completed. See [GPUI migration and build guide](docs/gpui-migration.md) for requirements, startup instructions, and current limitations.
+A native GPUI Kit desktop client and experimental browser/WASM frontend have been added under `gpui/`. They use the existing shared local/LAN server and SQLite data. The original React and Tauri interfaces remain available while feature parity and platform validation are completed. See [GPUI migration and build guide](docs/gpui-migration.md) for requirements, startup instructions, and current limitations, and [the replacement roadmap](docs/gpui-roadmap.md) for the plan to make GPUI the only UI.
 
 <p align="center">
   <img src="public/icon.png" alt="CodeDeck logo" width="96" height="96">
