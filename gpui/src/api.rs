@@ -46,6 +46,8 @@ pub struct Snapshot {
     pub roots: Value,
     pub session: Value,
     pub result: Value,
+    pub parsed_state: crate::models::StateEnvelope,
+    pub parsed_storage: crate::models::StorageOverview,
 }
 
 pub fn rpc(command: &str, args: Value) -> Action {
@@ -184,7 +186,8 @@ mod native {
             }
         }
         let state=request("/state",reqwest::Method::GET,None)?;let storage=request("/storage/overview",reqwest::Method::GET,None)?;crate::models::validate(&state,&storage)?;
-        Ok(Snapshot { state, storage,roots:s["roots"].clone(),session:json!({"lan":s["lan"],"tls":s["tls"],"addresses":s["addresses"],"localAddress":s["localAddress"]}),result })
+        let parsed_state=crate::models::parse_state(&state)?; let parsed_storage=crate::models::parse_storage(&storage)?;
+        Ok(Snapshot { state, storage,roots:s["roots"].clone(),session:json!({"lan":s["lan"],"tls":s["tls"],"addresses":s["addresses"],"localAddress":s["localAddress"]}),result, parsed_state, parsed_storage })
     }
 }
 #[cfg(not(target_arch = "wasm32"))]
@@ -248,7 +251,8 @@ pub async fn execute(_origin: String, action: Action) -> Result<Snapshot, String
         }
     };
     let state=request("/state","GET",token,None).await?;let storage=request("/storage/overview","GET",token,None).await?;crate::models::validate(&state,&storage)?;
-    Ok(Snapshot { state,storage,roots:s["roots"].clone(),session:json!({"lan":s["lan"],"tls":s["tls"],"addresses":s["addresses"],"localAddress":s["localAddress"]}),result })
+    let parsed_state=crate::models::parse_state(&state)?; let parsed_storage=crate::models::parse_storage(&storage)?;
+    Ok(Snapshot { state,storage,roots:s["roots"].clone(),session:json!({"lan":s["lan"],"tls":s["tls"],"addresses":s["addresses"],"localAddress":s["localAddress"]}),result, parsed_state, parsed_storage })
 }
 
 #[cfg(test)]
