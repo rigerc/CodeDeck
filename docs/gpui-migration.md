@@ -20,7 +20,7 @@ cargo test --manifest-path gpui/Cargo.toml --lib
 cargo run --manifest-path gpui/Cargo.toml --release -- http://127.0.0.1:8765
 ```
 
-The native client deliberately accepts only a loopback HTTP(S) origin on `127.0.0.1`. It uses the host server's existing session token and exact Origin requirements. It does not disable TLS certificate verification or follow redirects. When using HTTPS, trust the host certificate via the normal platform trust store. Externally started servers remain independent. For a development-managed backend, use `cargo run --manifest-path gpui/Cargo.toml --release -- --managed server/index.mjs /absolute/path/to/projects`. This starts a loopback-only server on a free port, then requests graceful shutdown on desktop exit. For LAN HTTPS, continue to use an independently configured host server. See [desktop integration](gpui-desktop-integration.md).
+The native client accepts loopback `http(s)://127.0.0.1` / `localhost` origins and HTTPS non-loopback origins for LAN use. Set `CODEDECK_LAN_PASSWORD` for servers that require Basic auth. It uses the host server's session token and exact Origin requirements, does not disable TLS certificate verification, and does not follow redirects. Trust LAN certificates via the normal platform trust store. Externally started servers remain independent. For a development-managed backend, use `cargo run --manifest-path gpui/Cargo.toml --release -- --managed server/index.mjs /absolute/path/to/projects`. This starts a loopback-only server on a free port, then requests graceful shutdown on desktop exit. See [desktop integration](gpui-desktop-integration.md).
 
 ## Build the GPUI browser frontend
 
@@ -53,7 +53,7 @@ See [desktop integration](gpui-desktop-integration.md) and the [updated roadmap]
 
 ## Verification and release gates
 
-The uploaded baseline recorded a successful Linux native build and 2 Rust tests. This later source update passed 10 Node backend tests and syntax transpilation of 30 TS/TSX files. Rust/Cargo and frontend dependencies are unavailable in the current implementation environment, so the modified native/WASM targets and full React build have not been verified. The uploaded Cargo.lock is retained and updated to include the already-locked serde dependency; `cargo check --locked` remains required. WASM payloads and font files are not included.
+Verified in this environment (Linux): `cargo test --manifest-path gpui/Cargo.toml --lib` (6 passed), `cargo check --manifest-path gpui/Cargo.toml --all-targets`, `cargo +nightly check --manifest-path gpui/Cargo.toml --target wasm32-unknown-unknown --lib`, and `node --test tests/server.test.mjs` (10 passed). Full graphical rendering, WASM runtime/fonts, Windows/macOS native behavior, and end-to-end UI flows remain unverified. `Cargo.lock` is committed.
 
 Before replacing either compatibility client:
 

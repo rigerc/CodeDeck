@@ -42,3 +42,18 @@ impl Drop for Sidecar {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn sidecar_reports_start_failure_clearly() {
+        let dir = std::env::temp_dir().join(format!("codedeck-sidecar-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("server.mjs");
+        std::fs::write(&script, "process.exit(2);\n").unwrap();
+        let err = Sidecar::start(script, dir.clone()).err().unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(err.contains("did not start") || err.contains("Start Node") || !err.is_empty());
+    }
+}

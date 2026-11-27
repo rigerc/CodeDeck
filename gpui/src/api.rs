@@ -81,8 +81,13 @@ mod native {
 
     pub fn validate_origin(input: &str) -> Result<String, String> {
         let u = reqwest::Url::parse(input).map_err(|e| e.to_string())?;
-        if !matches!(u.scheme(), "http" | "https") || u.host_str() != Some("127.0.0.1") || !u.username().is_empty() || u.password().is_some() || u.path() != "/" || u.query().is_some() || u.fragment().is_some() {
-            return Err("Native client requires an http(s)://127.0.0.1:PORT origin".into());
+        let host = u.host_str().unwrap_or("");
+        let loopback = host == "127.0.0.1" || host == "localhost";
+        if !matches!(u.scheme(), "http" | "https") || !u.username().is_empty() || u.password().is_some() || u.path() != "/" || u.query().is_some() || u.fragment().is_some() {
+            return Err("Origin must be http(s)://HOST:PORT with no path, query or credentials".into());
+        }
+        if !loopback && u.scheme() != "https" {
+            return Err("Non-loopback origins require HTTPS".into());
         }
         Ok(u.origin().ascii_serialization())
     }
@@ -93,6 +98,12 @@ mod native {
         let _ = CLIENT.set(client.clone());
         Ok(client)
     }
+    fn lan_auth() -> Option<String> {
+        std::env::var("CODEDECK_LAN_PASSWORD").ok().filter(|p| !p.is_empty()).map(|p| {
+            use base64::Engine;
+            format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("codedeck:{p}")))
+        })
+    }
 
     pub fn subscribe(origin: String) -> Result<mpsc::Receiver<String>, String> {
         let origin = validate_origin(&origin)?;
@@ -101,9 +112,13 @@ mod native {
             loop {
                 let run = (|| -> Result<(), String> {
                     let c = client()?;
-                    let s: Value = c.get(format!("{origin}/api/v1/session")).send().map_err(|e|e.to_string())?.json().map_err(|e|e.to_string())?;
+                    let mut req = c.get(format!("{origin}/api/v1/session"));
+                    if let Some(auth) = lan_auth() { req = req.header(reqwest::header::AUTHORIZATION, auth); }
+                    let s: Value = req.send().map_err(|e|e.to_string())?.json().map_err(|e|e.to_string())?;
                     let token = s["token"].as_str().ok_or("Invalid session")?;
-                    let resp = c.get(format!("{origin}/api/v1/events")).header("X-CodeDeck-Token", token).send().map_err(|e|e.to_string())?;
+                    let mut req = c.get(format!("{origin}/api/v1/events")).header("X-CodeDeck-Token", token);
+                    if let Some(auth) = lan_auth() { req = req.header(reqwest::header::AUTHORIZATION, auth); }
+                    let resp = req.send().map_err(|e|e.to_string())?;
                     if !resp.status().is_success() { return Err("SSE unavailable".into()); }
                     let mut reader = BufReader::new(resp);
                     let mut line = String::new();
@@ -135,6 +150,7 @@ mod native {
             for attempt in 0..attempts {
                 let mut r = c.request(method.clone(), format!("{origin}/api/v1{route}"));
                 if !token.is_empty() { r = r.header("X-CodeDeck-Token", token); }
+                if let Some(auth) = lan_auth() { r = r.header(reqwest::header::AUTHORIZATION, auth); }
                 if method != reqwest::Method::GET { r = r.header("Origin", &origin); }
                 if let Some(b) = body { r = r.json(b); }
                 match r.send() {
@@ -274,8 +290,9 @@ mod tests {
         assert!(edit_config(&original,ConfigEdit::AddCommand{project:"p".into(),label:"empty".into(),command:" ".into()}).is_err());
     }
     #[cfg(not(target_arch="wasm32"))]
-    #[test] fn native_origin_is_loopback_only() {
+    #[test] fn origin_validation_allows_loopback_and_https_lan() {
         assert!(validate_origin("http://127.0.0.1:8765").is_ok());
+        assert!(validate_origin("https://192.168.1.10:8765").is_ok());
         for url in ["http://192.168.1.1:8765", "http://127.0.0.1:8765/api", "http://user@127.0.0.1:8765", "file:///tmp/x"] {assert!(validate_origin(url).is_err());}
     }
 }

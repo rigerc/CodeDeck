@@ -67,7 +67,7 @@ impl Dashboard {
             let _=this.update(cx,|view,cx| {
                 view.busy=false;
                 match result {
-                    Ok(snap)=>{match response {Response::Ordinary=>{},Response::Browse=>view.directory=snap.result["result"].clone(),Response::Git=>view.git=snap.result["result"].clone(),Response::Preview=>view.plan=snap.result.clone(),Response::Detail=>view.detail=snap.result["result"].clone(),Response::BulkScan=>{},Response::Discovery=>view.discovered=snap.result["result"].clone(),Response::Workspace=>view.detail=snap.result.clone()};let msg=if matches!(response,Response::BulkScan){let results=rows(&snap.result["results"]);format!("{} scan requests queued; {} failed",results.iter().filter(|x|x["job"].is_object()).count(),results.iter().filter(|x|x["error"].is_string()).count())}else if refresh && !view.status.starts_with("Connecting") && !view.status.starts_with("Connection failed"){view.status.clone()}else{"Connected · current snapshot".into()};let valid: BTreeSet<(String,String)>=rows(&snap.storage["scans"]).iter().filter(|scan|scan["partial"].as_bool()!=Some(true)).flat_map(|scan|rows(&scan["candidates"]).iter().filter(|c|c["unsafe"].as_bool()!=Some(true)).map(move|c|(s(scan,"root").to_owned(),s(c,"id").to_owned()))).collect();let old=view.selected.len();view.selected.retain(|key|valid.contains(key));if old!=view.selected.len(){view.plan=Value::Null;}view.snapshot=Some(snap);view.status=msg;},
+                    Ok(snap)=>{match response {Response::Ordinary=>{},Response::Browse=>view.directory=snap.result["result"].clone(),Response::Git=>view.git=snap.result["result"].clone(),Response::Preview=>view.plan=snap.result.clone(),Response::Detail=>view.detail=snap.result["result"].clone(),Response::BulkScan=>{},Response::Discovery=>view.discovered=snap.result["result"].clone(),Response::Workspace=>view.detail=snap.result.clone()};let msg=if matches!(response,Response::BulkScan){let results=rows(&snap.result["results"]);format!("{} scan requests queued; {} failed",results.iter().filter(|x|x["job"].is_object()).count(),results.iter().filter(|x|x["error"].is_string()).count())}else if refresh && !view.status.starts_with("Connecting") && !view.status.starts_with("Connection failed"){view.status.clone()}else{"Connected · current snapshot".into()};let valid: BTreeSet<(String,String)>=rows(&snap.storage["scans"]).iter().filter(|scan|scan["partial"].as_bool()!=Some(true)).flat_map(|scan|rows(&scan["candidates"]).iter().filter(|c|c["unsafe"].as_bool()!=Some(true)).map(move|c|(s(scan,"root").to_owned(),s(c,"id").to_owned()))).collect();let old=view.selected.len();view.selected.retain(|key|valid.contains(key));if old!=view.selected.len(){view.plan=Value::Null;}view.snapshot=Some(snap);view.apply_theme(cx);view.status=msg;},
                     Err(e)=>view.status=if refresh{format!("Connection failed: {e}")}else{format!("Request failed: {e}. Refresh before retrying a mutation.")},
                 }
                 cx.notify();
@@ -81,6 +81,44 @@ impl Dashboard {
     fn confirmation(&self,id:String,label:String,detail:String,action:Action,cx:&Context<Self>)->Button {
         Button::new(id).label(label).disabled(self.busy).on_click(cx.listener(move|this,_,_,cx|this.confirm(detail.clone(),action.clone(),Response::Ordinary,cx)))
     }
+    fn lang(&self)->&str { self.snapshot.as_ref().and_then(|s|s.parsed_state.data.as_ref()).map(|d|d.settings.language.as_str()).unwrap_or("en") }
+    fn t(&self,key:&str)->String {
+        let de = self.lang()=="de";
+        let s = match key {
+            "settings_title" => if de {"Einstellungen & LAN-Zugriff"} else {"Settings & LAN access"},
+            "local_endpoint" => if de {"Lokaler Endpunkt"} else {"Local endpoint"},
+            "enabled" => if de {"aktiviert"} else {"enabled"},
+            "disabled" => if de {"deaktiviert"} else {"disabled"},
+            "lan_warning" => if de {"LAN-Modus erfordert Server-Startoptionen und Zugangsdaten. Nicht ins Internet freigeben. HTTPS bevorzugen."} else {"LAN mode requires server startup options and credentials. Do not expose to the internet. Prefer HTTPS."},
+            "settings_saved_note" => if de {"Theme- und Spracheinstellungen werden in den gemeinsamen Einstellungen gespeichert."} else {"Theme and language preferences are saved to shared settings."},
+            "projects" => if de {"Projekte"} else {"Projects"},
+            "processes" => if de {"Prozesse"} else {"Processes"},
+            "storage" => if de {"Speicher"} else {"Storage"},
+            "settings" => if de {"Einstellungen"} else {"Settings"},
+            "workspaces" => if de {"Startsets"} else {"Launch sets"},
+            "refresh" => if de {"Aktualisieren"} else {"Refresh"},
+            _ => key,
+        };
+        s.to_string()
+    }
+    fn apply_theme(&self,cx:&mut Context<Self>) {
+        use gpui_kit::component::theme::{Theme, ThemeMode};
+        let pref = self.snapshot.as_ref().and_then(|s|s.parsed_state.data.as_ref()).map(|d|d.settings.theme.as_str()).unwrap_or("dark");
+        let mode = match pref {
+            "light" => ThemeMode::Light,
+            "system" => {
+                // Best-effort: default to dark on Linux/unknown; proper platform detection can be added later.
+                if std::env::var("GTK_THEME").map(|v| v.to_lowercase().contains("light")).unwrap_or(false) { ThemeMode::Light } else { ThemeMode::Dark }
+            }
+            _ => ThemeMode::Dark,
+        };
+        if cx.has_global::<Theme>() {
+            let current = cx.global::<Theme>().mode;
+            if current != mode { Theme::change(mode, None, cx); }
+        } else {
+            Theme::change(mode, None, cx);
+        }
+    }
     fn confirm_response(&self,id:String,label:String,detail:String,action:Action,response:Response,cx:&Context<Self>)->Button {
         Button::new(id).label(label).disabled(self.busy).on_click(cx.listener(move|this,_,_,cx|this.confirm(detail.clone(),action.clone(),response,cx)))
     }
@@ -88,8 +126,8 @@ impl Dashboard {
 }
 impl Render for Dashboard {
     fn render(&mut self,_:&mut Window,cx:&mut Context<Self>)->impl IntoElement {
-        let mut nav=row();for (page,label) in [(Page::Projects,"Projects"),(Page::Processes,"Processes"),(Page::Storage,"Storage"),(Page::Workspaces,"Launch sets"),(Page::Settings,"Settings")]{let selected=self.page==page;let b=Button::new(label).label(label).on_click(cx.listener(move|this,_,_,cx|{this.page=page;this.pending=None;cx.notify();}));nav=nav.child(if selected{b.primary()}else{b});}
-        nav=nav.child(self.action("refresh".into(),"Refresh".into(),Action::Refresh,Response::Ordinary,cx));
+        let mut nav=row();for (page,key) in [(Page::Projects,"projects"),(Page::Processes,"processes"),(Page::Storage,"storage"),(Page::Workspaces,"workspaces"),(Page::Settings,"settings")]{let label=self.t(key);let selected=self.page==page;let b=Button::new(key).label(label).on_click(cx.listener(move|this,_,_,cx|{this.page=page;this.pending=None;cx.notify();}));nav=nav.child(if selected{b.primary()}else{b});}
+        nav=nav.child(self.action("refresh".into(),self.t("refresh"),Action::Refresh,Response::Ordinary,cx));
         let mut body=column().size_full().p_4().bg(cx.theme().background).text_color(cx.theme().foreground).child(heading("CodeDeck · GPUI")).child(nav).child(Label::new(self.status.clone()));
         if let Some(p)=self.pending.clone(){let action=p.action.clone();let response=p.response;body=body.child(column().border_1().border_color(cx.theme().border).rounded_md().p_3().child(Label::new(p.label)).child(row().child(Button::new("confirm-action").primary().label("Confirm action").disabled(self.busy).on_click(cx.listener(move|this,_,_,cx|{this.request(action.clone(),response,cx);}))).child(Button::new("cancel-action").label("Cancel").on_click(cx.listener(|this,_,_,cx|{this.pending=None;cx.notify();})))));}
         let page=match self.page{Page::Projects=>self.projects(cx),Page::Processes=>self.processes(cx),Page::Storage=>self.storage(cx),Page::Settings=>self.settings(cx),Page::Workspaces=>self.workspaces(cx)};
