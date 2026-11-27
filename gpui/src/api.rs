@@ -69,9 +69,13 @@ mod native {
     use super::*;
     use reqwest::blocking::Client;
     use std::io::{BufRead, BufReader};
-    use std::sync::{mpsc, OnceLock};
+    use std::sync::{mpsc, Mutex, OnceLock};
     use std::time::Duration;
     static CLIENT: OnceLock<Client> = OnceLock::new();
+    static TOKEN: OnceLock<Mutex<String>> = OnceLock::new();
+    static SESSION: OnceLock<Mutex<Value>> = OnceLock::new();
+    fn token_cache() -> &'static Mutex<String> { TOKEN.get_or_init(|| Mutex::new(String::new())) }
+    fn session_cache() -> &'static Mutex<Value> { SESSION.get_or_init(|| Mutex::new(Value::Null)) }
 
     pub fn validate_origin(input: &str) -> Result<String, String> {
         let u = reqwest::Url::parse(input).map_err(|e| e.to_string())?;
@@ -123,30 +127,63 @@ mod native {
     pub fn execute(origin: String, action: Action) -> Result<Snapshot, String> {
         let origin = validate_origin(&origin)?;
         let c = client()?;
-        let request = |route: &str, method: reqwest::Method, token: &str, body: Option<Value>| -> Result<Value,String> {
-            let mut r = c.request(method.clone(), format!("{origin}/api/v1{route}"));
-            if !token.is_empty() { r = r.header("X-CodeDeck-Token", token); }
-            if method != reqwest::Method::GET { r = r.header("Origin", &origin); }
-            if let Some(b) = body { r = r.json(&b); }
-            let r = r.send().map_err(|e| e.to_string())?;
-            let status = r.status();
-            let data: Value = r.json().map_err(|e| e.to_string())?;
-            if !status.is_success() { return Err(data["error"].as_str().unwrap_or("API request failed").to_owned()); }
-            Ok(data)
+        let do_request = |route: &str, method: reqwest::Method, token: &str, body: Option<&Value>| -> Result<Value,String> {
+            let attempts = if method == reqwest::Method::GET { 3 } else { 1 };
+            let mut last = String::new();
+            for attempt in 0..attempts {
+                let mut r = c.request(method.clone(), format!("{origin}/api/v1{route}"));
+                if !token.is_empty() { r = r.header("X-CodeDeck-Token", token); }
+                if method != reqwest::Method::GET { r = r.header("Origin", &origin); }
+                if let Some(b) = body { r = r.json(b); }
+                match r.send() {
+                    Ok(r) => {
+                        let status = r.status();
+                        let data: Value = r.json().map_err(|e| e.to_string())?;
+                        if status.is_success() { return Ok(data); }
+                        let err = format!("{}::{}", status.as_u16(), data["error"].as_str().unwrap_or("API request failed"));
+                        if status.as_u16() >= 500 && attempt + 1 < attempts { last = err; std::thread::sleep(Duration::from_millis(250 * (attempt as u64 + 1))); continue; }
+                        return Err(err);
+                    }
+                    Err(e) => { last = e.to_string(); if attempt + 1 < attempts { std::thread::sleep(Duration::from_millis(250 * (attempt as u64 + 1))); continue; } }
+                }
+            }
+            Err(last)
         };
-        let s = request("/session", reqwest::Method::GET, "", None)?;
-        let token = s["token"].as_str().ok_or("Invalid session")?;
+        let fetch_session = || -> Result<(String, Value), String> {
+            let s = do_request("/session", reqwest::Method::GET, "", None)?;
+            let token = s["token"].as_str().ok_or("Invalid session")?.to_owned();
+            if let Ok(mut t) = token_cache().lock() { *t = token.clone(); }
+            if let Ok(mut c) = session_cache().lock() { *c = s.clone(); }
+            Ok((token, s))
+        };
+        let (mut token, mut s) = {
+            let cached = token_cache().lock().ok().map(|t| t.clone()).unwrap_or_default();
+            let cached_session = session_cache().lock().ok().map(|s| s.clone()).unwrap_or(Value::Null);
+            if cached.is_empty() || !cached_session.is_object() { fetch_session()? } else { (cached, cached_session) }
+        };
+        let mut request = |route: &str, method: reqwest::Method, body: Option<Value>| -> Result<Value,String> {
+            let b = body.as_ref();
+            match do_request(route, method.clone(), &token, b) {
+                Ok(v) => Ok(v),
+                Err(e) if e.starts_with("403::") => {
+                    let (t, ns) = fetch_session().map_err(|e| e.splitn(2,"::").nth(1).unwrap_or(&e).to_owned())?;
+                    token = t; s = ns;
+                    do_request(route, method, &token, body.as_ref()).map_err(|e| e.splitn(2,"::").nth(1).unwrap_or(&e).to_owned())
+                }
+                Err(e) => Err(e.splitn(2,"::").nth(1).unwrap_or(&e).to_owned()),
+            }
+        };
         let mut result = Value::Null;
         match action {
             Action::Refresh => {},
-            Action::Request { route, body } => result = request(route, reqwest::Method::POST, token, Some(body))?,
-            Action::Edit(edit) => { let state=request("/state", reqwest::Method::GET, token, None)?; result=request("/state",reqwest::Method::PUT,token,Some(edit_config(&state,edit)?))?; },
+            Action::Request { route, body } => result = request(route, reqwest::Method::POST, Some(body))?,
+            Action::Edit(edit) => { let state=request("/state", reqwest::Method::GET, None)?; result=request("/state",reqwest::Method::PUT,Some(edit_config(&state,edit)?))?; },
             Action::Register { path, name } => {
-                let state = request("/state", reqwest::Method::GET, token, None)?;
-                result = request("/state", reqwest::Method::PUT, token, Some(registration(&state,path,name)?))?;
+                let state = request("/state", reqwest::Method::GET, None)?;
+                result = request("/state", reqwest::Method::PUT, Some(registration(&state,path,name)?))?;
             }
         }
-        let state=request("/state",reqwest::Method::GET,token,None)?;let storage=request("/storage/overview",reqwest::Method::GET,token,None)?;crate::models::validate(&state,&storage)?;
+        let state=request("/state",reqwest::Method::GET,None)?;let storage=request("/storage/overview",reqwest::Method::GET,None)?;crate::models::validate(&state,&storage)?;
         Ok(Snapshot { state, storage,roots:s["roots"].clone(),session:json!({"lan":s["lan"],"tls":s["tls"],"addresses":s["addresses"],"localAddress":s["localAddress"]}),result })
     }
 }
