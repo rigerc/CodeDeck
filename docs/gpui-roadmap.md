@@ -2,7 +2,22 @@
 
 Goal: **GPUI becomes the only CodeDeck UI**, native on the desktop and WASM in the browser. React and Tauri are removed once parity and platform gates pass.
 
-Status: 2026-11-27. Baseline verified on Linux (x86-64): `cargo check --all-targets`, `cargo test --lib` (2/2), `cargo build --release`, `node --test tests/*.test.mjs` (7/7).
+Status: 2026-11-27. The uploaded baseline recorded Linux Rust build and 2/2 Rust tests. **This subsequent implementation is source-level and not Rust-compiled in the current environment.** Node backend tests pass 10/10; 30 TypeScript/TSX files pass syntax transpilation. Full React build, GPUI compilation and visual/platform checks remain required.
+
+## Implementation update (desktop integration)
+
+| Workstream | Delivered in this update | Remaining gate |
+| --- | --- | --- |
+| M0 | Existing pinned GPUI dependency and lockfile retained; stable toolchain declaration; native/WASM CI jobs; feature module split; typed response boundary; reused native HTTP client; 3-second snapshot polling; CAS config edits; optional managed localhost sidecar with parent-pipe shutdown | Fully typed retained UI state, async transport/SSE, retry/backoff, native LAN credential flow, theme/i18n, lifecycle restart and crash tests |
+| M1 | Search, favorite/archive toggles, registration removal, inspection, host terminal/editor/folder launchers, directory discovery, clone and built-in template creation | Polished project forms, multi-select registration, custom templates, rich sorting/filtering, onboarding/editor detection |
+| M2 | Save/remove commands, explicit execution confirmation, refreshed logs, existing launch-set execution via revision-checked server endpoint (parallel/sequential starts) | Command editing/cwd/env forms, launch-set editing and stop-all, SSE and notifications |
+| M3 | Stage/unstage, commit, create/switch/list branches, fetch/pull/push, diff text and remote URL, continue/abort operations | Conflict resolution UI, rich diff component, GitHub server proxy and issue/PR workflows |
+| M4 | Storage indicators, bulk/per-project scans, job progress/cancellation, candidate selection, multi-item preview, quarantine/restore/permanent purge, LAN status, basic todo/status edits, saved language/theme preferences | Full settings, applied themes/translations, import/export, todo ordering/priority, actual UI and platform testing |
+| M5 | Optional development sidecar starts on free port, verifies readiness, requests graceful shutdown via private stdin; existing externally managed mode preserved | Bundled runtime, restart/crash recovery, tray, native dialogs, notifications, updater |
+| M6 | Added proposed native platform build matrix and experimental WASM compilation CI | CI execution, installers, signed releases, SBOM, runtime distribution, E2E |
+| M7 | Compatibility desktop now links directly to the shared storage page and focused registered project; no destructive migration | All decommission gates remain open; do not remove React/Tauri |
+
+See [gpui-desktop-integration.md](gpui-desktop-integration.md) for running instructions and limitations. The historical baseline and original full roadmap below are retained for context; their older descriptions are superseded by this table where applicable.
 
 ## 1. Target architecture
 
@@ -41,7 +56,7 @@ Known gaps in the current GPUI code that block feature work:
 
 ## 3. Workstreams
 
-### M0 — Foundation and guardrails (2–3 weeks)
+### M0 — Foundation and guardrails (2–3 weeks; partially implemented)
 
 Everything else depends on this. Do not start feature porting before it lands.
 

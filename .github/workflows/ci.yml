@@ -136,3 +136,48 @@ jobs:
         with:
           name: codedeck-web-preview
           path: web-release/
+
+  gpui-native:
+    name: GPUI native build and unit tests (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ubuntu-24.04, windows-latest, macos-15]
+    runs-on: ${{ matrix.platform }}
+    defaults:
+      run:
+        working-directory: gpui
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: gpui -> target
+      - name: Install Linux GPUI prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config clang cmake libclang-dev libssl-dev libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libvulkan-dev libasound2-dev libudev-dev
+      - run: cargo check --locked --all-targets
+      - run: cargo test --locked --lib
+      - run: cargo build --locked --release
+
+  gpui-wasm:
+    name: Experimental GPUI WASM compilation
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: gpui
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: gpui -> target
+      - run: cargo +nightly rustc --locked --target wasm32-unknown-unknown --lib --release -- -C link-arg=-zstack-size=8388608

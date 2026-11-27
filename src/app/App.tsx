@@ -144,8 +144,12 @@ export function App() {
   const [scanOpen, setScanOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection>("general");
-  const [storageOpen, setStorageOpen] = useState(false);
-  const [storageFocus, setStorageFocus] = useState<string>();
+  const [storageOpen, setStorageOpen] = useState(() => isWebRuntime() && new URLSearchParams(location.search).get("view") === "storage");
+  const [storageFocus, setStorageFocus] = useState<string | undefined>(() => {
+    if (!isWebRuntime()) return undefined;
+    const path = new URLSearchParams(location.search).get("projectPath");
+    return data.projects.find(p => p.path === path)?.id;
+  });
   const [projectSizes, setProjectSizes] = useState<Record<string, string>>({});
   const [webError, setWebError] = useState("");
   const [workspacesOpen, setWorkspacesOpen] = useState(false);
@@ -844,9 +848,13 @@ export function App() {
             </button>
             <button className="main-nav__item" type="button" onClick={() => {
               if (isWebRuntime()) { setStorageFocus(undefined); setStorageOpen(true); }
-              else if (isTauri()) { const url = window.prompt(t("Lokale CodeDeck-Serveradresse", "Local CodeDeck server address"), "http://127.0.0.1:8765"); if(url) void openSharedWebWindow(url).catch(e=>pushToast("error", t("Serverfenster konnte nicht geöffnet werden", "Could not open shared server window"), errorMessage(e))); }
+              else if (isTauri()) { const url = window.prompt(t("Lokale CodeDeck-Serveradresse", "Local CodeDeck server address"), "http://127.0.0.1:8765"); if(url) { try { const target = new URL(url); target.searchParams.set("view", "storage"); void openSharedWebWindow(target.toString()).catch(e=>pushToast("error", t("Serverfenster konnte nicht geöffnet werden", "Could not open shared server window"), errorMessage(e))); } catch (e) { pushToast("error", "Invalid server URL", errorMessage(e)); } } }
               else pushToast("info", "Start the local CodeDeck web server first.");
-            }}><Icon name="archive"/><span>{isWebRuntime()?t("Speicher", "Storage"):t("Gemeinsames Dashboard", "Shared dashboard")}</span></button>
+            }}><Icon name="archive"/><span>{t("Speicher", "Storage")}</span></button>
+            {!isWebRuntime() && isTauri() && <button className="main-nav__item" type="button" onClick={() => {
+              const url = window.prompt(t("Lokale CodeDeck-Serveradresse", "Local CodeDeck server address"), "http://127.0.0.1:8765");
+              if (url) void openSharedWebWindow(url).catch(e => pushToast("error", "Could not open shared dashboard", errorMessage(e)));
+            }}><Icon name="folder"/><span>{t("Gemeinsames Dashboard", "Shared dashboard")}</span></button>}
           </nav>
 
           <div className="app-header__actions">
@@ -1071,7 +1079,12 @@ export function App() {
       <ProjectDetails
         project={selectedProject}
         sizeLabel={selectedProject ? projectSizes[selectedProject.id] : undefined}
-        onOpenStorage={isWebRuntime() && selectedProject ? () => { setStorageFocus(selectedProject.id); setSelectedProjectId(undefined); setStorageOpen(true); } : undefined}
+        onOpenStorage={selectedProject && (isWebRuntime() || isTauri()) ? () => {
+          if (isWebRuntime()) { setStorageFocus(selectedProject.id); setSelectedProjectId(undefined); setStorageOpen(true); }
+          else { const address = window.prompt(t("Lokale CodeDeck-Serveradresse", "Local CodeDeck server address"), "http://127.0.0.1:8765");
+            if (address) { try { const url = new URL(address); url.searchParams.set("view", "storage"); url.searchParams.set("projectPath", selectedProject.path); void openSharedWebWindow(url.toString()).catch(e => pushToast("error", "Could not open storage", errorMessage(e))); } catch (e) { pushToast("error", "Invalid server URL", errorMessage(e)); } }
+          }
+        } : undefined}
         editors={data.editors}
         githubToken={data.settings.githubToken}
         onClose={() => setSelectedProjectId(undefined)}

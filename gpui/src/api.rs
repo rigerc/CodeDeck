@@ -5,6 +5,38 @@ pub enum Action {
     Refresh,
     Request { route: &'static str, body: Value },
     Register { path: String, name: String },
+    Edit(ConfigEdit),
+}
+
+#[derive(Clone, Debug)]
+pub enum ConfigEdit {
+    Project { id: String, key: &'static str, value: Value },
+    RemoveProject { id: String },
+    Setting { key: &'static str, value: Value },
+    AddCommand { project: String, label: String, command: String },
+    RemoveCommand { project: String, id: String },
+    AddTodo { project: String, title: String },
+    TodoStatus { project: String, id: String, status: String },
+}
+
+fn edit_config(state: &Value, edit: ConfigEdit) -> Result<Value, String> {
+    let mut data = if state["data"].is_object() {state["data"].clone()} else { default_state() };
+    fn project<'a>(data: &'a mut Value, id: &str) -> Result<&'a mut Value,String> {
+        data["projects"].as_array_mut().and_then(|p|p.iter_mut().find(|p|p["id"].as_str()==Some(id))).ok_or("Project no longer exists".into())
+    }
+    match edit {
+        ConfigEdit::Project{id,key,value} => { project(&mut data,&id)?[key]=value; },
+        ConfigEdit::RemoveProject{id} => { let p=data["projects"].as_array_mut().ok_or("Invalid projects")?; p.retain(|p|p["id"].as_str()!=Some(id.as_str())); if let Some(workspaces)=data["workspaces"].as_array_mut(){for w in workspaces{if let Some(actions)=w["actions"].as_array_mut(){actions.retain(|a|a["projectId"].as_str()!=Some(id.as_str()));}}} },
+        ConfigEdit::Setting{key,value} => {data["settings"][key]=value;},
+        ConfigEdit::AddCommand{project:id,label,command} => {
+            if command.trim().is_empty(){return Err("Command cannot be empty".into());}
+            project(&mut data,&id)?["commands"].as_array_mut().ok_or("Invalid commands")?.push(json!({"id":uuid::Uuid::new_v4().to_string(),"label":label,"command":command,"env":{},"trusted":false,"imported":true}));
+        },
+        ConfigEdit::RemoveCommand{project:id,id:cmd} => {project(&mut data,&id)?["commands"].as_array_mut().ok_or("Invalid commands")?.retain(|c|c["id"].as_str()!=Some(cmd.as_str()));},
+        ConfigEdit::AddTodo{project:id,title} => {if title.trim().is_empty(){return Err("Todo title cannot be empty".into());} let todos=project(&mut data,&id)?["todos"].as_array_mut().ok_or("Invalid todos")?; let order=todos.len();todos.push(json!({"id":uuid::Uuid::new_v4().to_string(),"title":title,"description":"","status":"new","priority":"normal","order":order}));},
+        ConfigEdit::TodoStatus{project:id,id:todo,status} => {if !matches!(status.as_str(),"new"|"in-progress"|"done"){return Err("Invalid todo status".into());} let t=project(&mut data,&id)?["todos"].as_array_mut().and_then(|t|t.iter_mut().find(|t|t["id"].as_str()==Some(todo.as_str()))).ok_or("Todo no longer exists")?;t["status"]=json!(status);},
+    }
+    Ok(json!({"revision":state["revision"],"data":data}))
 }
 
 #[derive(Debug)]
@@ -12,6 +44,7 @@ pub struct Snapshot {
     pub state: Value,
     pub storage: Value,
     pub roots: Value,
+    pub session: Value,
     pub result: Value,
 }
 
@@ -36,6 +69,8 @@ mod native {
     use super::*;
     use reqwest::blocking::Client;
     use std::time::Duration;
+    use std::sync::OnceLock;
+    static CLIENT: OnceLock<Client> = OnceLock::new();
 
     pub fn validate_origin(input: &str) -> Result<String, String> {
         let u = reqwest::Url::parse(input).map_err(|e| e.to_string())?;
@@ -47,7 +82,7 @@ mod native {
 
     pub fn execute(origin: String, action: Action) -> Result<Snapshot, String> {
         let origin = validate_origin(&origin)?;
-        let c = Client::builder().timeout(Duration::from_secs(180)).connect_timeout(Duration::from_secs(5)).redirect(reqwest::redirect::Policy::none()).no_proxy().build().map_err(|e| e.to_string())?;
+        let c = if let Some(client) = CLIENT.get(){client.clone()}else{let client=Client::builder().timeout(Duration::from_secs(180)).connect_timeout(Duration::from_secs(5)).redirect(reqwest::redirect::Policy::none()).no_proxy().build().map_err(|e|e.to_string())?;let _=CLIENT.set(client.clone());client};
         let request = |route: &str, method: reqwest::Method, token: &str, body: Option<Value>| -> Result<Value,String> {
             let mut r = c.request(method.clone(), format!("{origin}/api/v1{route}"));
             if !token.is_empty() { r = r.header("X-CodeDeck-Token", token); }
@@ -65,12 +100,14 @@ mod native {
         match action {
             Action::Refresh => {},
             Action::Request { route, body } => result = request(route, reqwest::Method::POST, token, Some(body))?,
+            Action::Edit(edit) => { let state=request("/state", reqwest::Method::GET, token, None)?; result=request("/state",reqwest::Method::PUT,token,Some(edit_config(&state,edit)?))?; },
             Action::Register { path, name } => {
                 let state = request("/state", reqwest::Method::GET, token, None)?;
                 result = request("/state", reqwest::Method::PUT, token, Some(registration(&state,path,name)?))?;
             }
         }
-        Ok(Snapshot { state:request("/state",reqwest::Method::GET,token,None)?, storage:request("/storage/overview",reqwest::Method::GET,token,None)?,roots:s["roots"].clone(),result })
+        let state=request("/state",reqwest::Method::GET,token,None)?;let storage=request("/storage/overview",reqwest::Method::GET,token,None)?;crate::models::validate(&state,&storage)?;
+        Ok(Snapshot { state, storage,roots:s["roots"].clone(),session:json!({"lan":s["lan"],"tls":s["tls"],"addresses":s["addresses"],"localAddress":s["localAddress"]}),result })
     }
 }
 #[cfg(not(target_arch = "wasm32"))]
@@ -94,12 +131,14 @@ pub async fn execute(_origin: String, action: Action) -> Result<Snapshot, String
     let result = match action {
         Action::Refresh => Value::Null,
         Action::Request {route,body} => request(route,"POST",token,Some(body)).await?,
+        Action::Edit(edit) => {let state=request("/state","GET",token,None).await?;request("/state","PUT",token,Some(edit_config(&state,edit)?)).await?},
         Action::Register {path,name} => {
             let state = request("/state","GET",token,None).await?;
             request("/state","PUT",token,Some(registration(&state,path,name)?)).await?
         }
     };
-    Ok(Snapshot { state:request("/state","GET",token,None).await?,storage:request("/storage/overview","GET",token,None).await?,roots:s["roots"].clone(),result })
+    let state=request("/state","GET",token,None).await?;let storage=request("/storage/overview","GET",token,None).await?;crate::models::validate(&state,&storage)?;
+    Ok(Snapshot { state,storage,roots:s["roots"].clone(),session:json!({"lan":s["lan"],"tls":s["tls"],"addresses":s["addresses"],"localAddress":s["localAddress"]}),result })
 }
 
 #[cfg(test)]
@@ -111,6 +150,14 @@ mod tests {
         assert_eq!(next["revision"],4);
         assert_eq!(next["data"]["projects"][0]["path"],"/tmp/project");
         assert!(registration(&next,"/tmp/project".into(),"Duplicate".into()).is_err());
+    }
+    #[test] fn edits_preserve_unrecognized_fields_and_revision() {
+        let original=json!({"revision":5,"data":{"projects":[{"id":"p","path":"/tmp/p","commands":[],"todos":[],"unknown":true}],"settings":{},"workspaces":[]}});
+        let edited=edit_config(&original,ConfigEdit::Project{id:"p".into(),key:"favorite",value:json!(true)}).unwrap();
+        assert_eq!(edited["revision"],5);
+        assert_eq!(edited["data"]["projects"][0]["unknown"],true);
+        assert_eq!(edited["data"]["projects"][0]["favorite"],true);
+        assert!(edit_config(&original,ConfigEdit::AddCommand{project:"p".into(),label:"empty".into(),command:" ".into()}).is_err());
     }
     #[cfg(not(target_arch="wasm32"))]
     #[test] fn native_origin_is_loopback_only() {

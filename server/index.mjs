@@ -30,7 +30,7 @@ catch {
 } }
 function parseArgs(argv) { const out = { roots: [], hosts: [] }; for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (['--lan', '--insecure-lan'].includes(a)) {
+    if (['--lan', '--insecure-lan', '--managed-stdin'].includes(a)) {
         out[a.slice(2).replaceAll('-', '_')] = true;
         continue;
     }
@@ -302,6 +302,53 @@ export async function createCodeDeckServer(options = {}) {
             catch { } }, 3000);
         timer.unref();
     } return null; }
+    async function launchWorkspace(a) {
+        if (a.confirm !== 'LAUNCH') throw fail('Explicit launch-set confirmation required');
+        const current = state();
+        if (a.revision !== current.revision) throw fail('Launch set configuration changed; refresh and review again', 409);
+        const config = current.data;
+        const workspace = config?.workspaces.find(w => w.id === a.id);
+        if (!workspace || !Array.isArray(workspace.actions)) throw fail('Unknown launch set', 404);
+        if (workspace.actions.length > 100) throw fail('Too many launch actions');
+        const actions = [...workspace.actions].sort((a,b) => (a.order || 0) - (b.order || 0));
+        const results = [];
+        async function launchAction(action) {
+            try {
+                const project = config.projects.find(p => p.id === action.projectId);
+                if (action.type === 'openUrl') {
+                    if (!/^https?:\/\//i.test(action.url || '')) throw fail('Launch-set URL must be HTTP(S)');
+                    await rpc('open_target', {target: action.url});
+                } else {
+                    if (!project) throw fail('Launch-set project no longer exists');
+                    if (action.type === 'runCommand') {
+                        const command = project.commands.find(c => c.id === action.commandId);
+                        if (action.commandId && !command) throw fail('Saved command no longer exists');
+                        const text = command?.command || action.command;
+                        if (typeof text !== 'string' || !text.trim()) throw fail('Missing command');
+                        // The caller must separately acknowledge that this launches the configured commands.
+                        if (command?.imported && !command.trusted && a.confirmTrusted !== true) throw fail('Imported command requires trust confirmation');
+                        await start({runId:randomUUID(), projectPath:project.path, command:text, commandId:command?.id, workspaceId:workspace.id, label:command?.label || text, workingDir:command?.workingDir, env:command?.env, confirmTrusted:a.confirmTrusted === true});
+                    } else if (action.type === 'openEditor') {
+                        const editor = config.editors.find(e => e.id === (action.editorId || project.preferredEditorId)) || config.editors.find(e => e.enabled);
+                        if (!editor?.commandTemplate?.includes('{projectPath}')) throw fail('No valid editor configured');
+                        await rpc('launch_template', {projectPath:project.path,projectName:project.name,commandTemplate:editor.commandTemplate});
+                    } else if (action.type === 'openTerminal') await rpc('open_terminal', {projectPath:project.path,terminalCommand:config.settings.terminalCommand});
+                    else if (action.type === 'openFileManager') await rpc('open_target', {target:await projectRoot(project.path)});
+                    else throw fail('Unsupported launch-set action');
+                }
+                return {id:action.id, status:'started'};
+            } catch (e) { return {id:action.id, status:'failed', error:e.message}; }
+        }
+        let pending = [];
+        for (const action of actions) {
+            if (action.runMode === 'parallel') { pending.push(launchAction(action)); continue; }
+            results.push(...await Promise.all(pending)); pending = [];
+            const result = await launchAction(action); results.push(result);
+            if (result.status === 'failed') break;
+        }
+        results.push(...await Promise.all(pending));
+        return {results};
+    }
     async function rpc(command, a) { switch (command) {
         case 'set_application_language': return null;
         case 'get_desktop_directory': return roots[0];
@@ -386,7 +433,7 @@ export async function createCodeDeckServer(options = {}) {
             return json(res, 403, { error: 'Cross-origin request rejected' });
         const u = new URL(req.url, origin), p = u.pathname, m = req.method;
         if (p === '/api/v1/session' && m === 'GET')
-            return json(res, 200, { token, roots, lan, tls });
+            return json(res, 200, { token, roots, lan, tls, addresses: lan ? localInterfaces.map(n => `${tls ? 'https' : 'http'}://${n.address}:${actualPort}`) : [], localAddress: `${tls ? 'https' : 'http'}://127.0.0.1:${actualPort}` });
         if (p.startsWith('/api/')) {
             if (!equal(req.headers['x-codedeck-token'], token))
                 return json(res, 403, { error: 'Missing request token' });
@@ -409,6 +456,8 @@ export async function createCodeDeckServer(options = {}) {
                 const a = await body(req);
                 return json(res, 200, { result: await rpc(a.command, a.args || {}) ?? null });
             }
+            if (p === '/api/v1/workspaces/launch' && m === 'POST')
+                return json(res, 200, await launchWorkspace(await body(req)));
             if (p === '/api/v1/processes' && m === 'GET')
                 return json(res, 200, processRows());
             if (p === '/api/v1/events' && m === 'GET') {
@@ -459,6 +508,20 @@ export async function createCodeDeckServer(options = {}) {
                         }
                         catch { }
                 return json(res, 200, { scans, disks, jobs: [...jobs.values()].map(viewJob), cleanup: db.prepare('SELECT data FROM cleanup ORDER BY rowid DESC LIMIT 100').all().map(r => JSON.parse(r.data)) });
+            }
+            if (p === '/api/v1/storage/scan-all' && m === 'POST') {
+                await body(req);
+                const results = [];
+                const seen = new Set();
+                for (const project of state().data?.projects || []) {
+                    try {
+                        const root = await projectRoot(project.path);
+                        if (seen.has(root)) continue;
+                        seen.add(root);
+                        results.push({ projectId: project.id, job: await queueScan(root) });
+                    } catch (e) { results.push({ projectId: project.id, error: e.message }); }
+                }
+                return json(res, 202, { results });
             }
             if (p === '/api/v1/storage/scan' && m === 'POST') {
                 const a = await body(req);
@@ -566,8 +629,19 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
             if (!instance.url.startsWith('https'))
                 console.warn('WARNING: HTTP LAN credentials and commands are unencrypted. Trusted test network only.');
         }
-        for (const sig of ['SIGINT', 'SIGTERM'])
-            process.once(sig, () => { void instance.close().then(() => process.exit(0), e => { console.error(e.message); process.exit(1); }); });
+        let shuttingDown = false;
+        const shutdown = () => {
+            if (shuttingDown) return;
+            shuttingDown = true;
+            void instance.close().then(() => process.exit(0), e => { console.error(e.message); process.exit(1); });
+        };
+        for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, shutdown);
+        if (options.managed_stdin) {
+            // A private pipe owned by the native launcher. Parent exit (including crash) closes it.
+            process.stdin.once('end', shutdown);
+            process.stdin.once('error', shutdown);
+            process.stdin.resume();
+        }
     }
     catch (e) {
         console.error(e.message);

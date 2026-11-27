@@ -53,3 +53,7 @@ All 30 application `.ts`/`.tsx` implementation files syntax-transpiled using the
 LAN is opt-in. Unlike the originally requested passwordless localhost mode, network peers require a shared access credential. HTTPS is required unless explicitly opting into insecure test mode. This is necessary because authorized access enables execution of host-user commands. Do not expose the port outside trusted LANs; use a restrictive firewall. Path restrictions prevent accidental access through filesystem APIs; they are not a sandbox for explicitly executed commands. Backup projects before trying destructive cleanup. For an existing desktop configuration, use the manual export/import path, re-enter credentials, and use the shared dashboard for synchronized operations. Configuration exports may contain command environment variables and should be handled as sensitive data.
 
 See `docs/web-mode.md` for commands and `docs/pages/storage.md` for the cleanup workflow.
+
+## Subsequent desktop + roadmap implementation update
+
+See `docs/gpui-desktop-integration.md` and the updated `docs/gpui-roadmap.md`. Source changes include the new GPUI storage workflows, LAN status, project/command/Git/todo actions, launch-set backend, managed development sidecar, typed contract validation and CI. Backend 10/10 passing; GPUI and full React builds unverified in this environment. No decommissioning or production release is claimed.

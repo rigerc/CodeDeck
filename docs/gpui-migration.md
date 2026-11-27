@@ -20,7 +20,7 @@ cargo test --manifest-path gpui/Cargo.toml --lib
 cargo run --manifest-path gpui/Cargo.toml --release -- http://127.0.0.1:8765
 ```
 
-The native client deliberately accepts only a loopback HTTP(S) origin on `127.0.0.1`. It uses the host server's existing session token and exact Origin requirements. It does not disable TLS certificate verification or follow redirects. When using HTTPS, trust the host certificate via the normal platform trust store. The backend currently must be started independently; closing the GPUI window does not stop the backend or its processes.
+The native client deliberately accepts only a loopback HTTP(S) origin on `127.0.0.1`. It uses the host server's existing session token and exact Origin requirements. It does not disable TLS certificate verification or follow redirects. When using HTTPS, trust the host certificate via the normal platform trust store. Externally started servers remain independent. For a development-managed backend, use `cargo run --manifest-path gpui/Cargo.toml --release -- --managed server/index.mjs /absolute/path/to/projects`. This starts a loopback-only server on a free port, then requests graceful shutdown on desktop exit. For LAN HTTPS, continue to use an independently configured host server. See [desktop integration](gpui-desktop-integration.md).
 
 ## Build the GPUI browser frontend
 
@@ -34,7 +34,7 @@ GPUI Kit's browser deployment path is experimental, not a mature supported produ
    cargo +nightly generate-lockfile --manifest-path gpui/Cargo.toml
    ```
 
-2. Read the resolved `wasm-bindgen` version from `gpui/Cargo.lock` (the package named exactly `wasm-bindgen`), and install the matching `wasm-bindgen-cli` version using `cargo install wasm-bindgen-cli --version VERSION --locked`. This prevents mismatched Rust/JS ABI versions. The GPUI dependency is pinned, but the transitive lockfile was not generated in the delivery environment.
+2. Read the resolved `wasm-bindgen` version from `gpui/Cargo.lock` (the package named exactly `wasm-bindgen`), and install the matching `wasm-bindgen-cli` version using `cargo install wasm-bindgen-cli --version VERSION --locked`. This prevents mismatched Rust/JS ABI versions. The GPUI dependency is pinned and a Cargo.lock is included from the uploaded baseline; verify it with `--locked`.
 3. Obtain appropriately licensed TTF font files from their original distributions, preserve their license notices, and place the following files in a local directory (not included in this archive): `IBMPlexSans-Regular.ttf`, `Inter-Regular.ttf` (Inter Variable family), `JetBrainsMono-Regular.ttf`. These match GPUI Kit's documented browser font families. Keep the corresponding font licenses with any distribution. Set `CODEDECK_GPUI_FONT_DIR` to that directory. The system font is essential to initial GPUI text rendering; a missing font can cause startup failure.
 4. If you also want the React fallback, build it first: `pnpm install --frozen-lockfile` and `pnpm web:build`. Then run:
 
@@ -49,24 +49,11 @@ The browser module creates a single GPUI window and uses the upstream WebGPU/Web
 
 ## Implemented source-level coverage
 
-| Workflow | GPUI preview |
-| --- | --- |
-| Native window and browser canvas | Shared `Dashboard` view, target-specific entry points |
-| Project list | Shared persisted projects |
-| Register existing directory | Host directory browsing and optimistic state write |
-| Git | Read-only status, up to 200 file rows |
-| Commands | Run existing saved commands after explicit confirmation; stop registered process |
-| Process logs | Latest 100 lines per process, refreshed manually |
-| Storage | Per-volume usage, per-project logical and allocated sizes, categories, top 30 entries |
-| Scan | Start, cancel and inspect scan jobs |
-| Cleanup | Single-candidate server-generated preview, explicit quarantine confirmation and restore |
-| LAN | Existing authenticated HTTPS server; browser same-origin requests |
-
-The GPUI client is still **partial parity**. Project editing/deletion/clone/template creation, command authoring, IDE selection, terminal launcher, workspaces/todos, advanced Git operations/diffs, GitHub integration, settings/import/export, theme/language preferences, notifications, updater, continuous SSE updates, multi-item cleanup and permanent purge remain in the compatibility UI. Existing commands and settings created there are retained in the shared backend. GPUI refreshes state after operations and has a manual Refresh action. It deliberately does not expose permanent deletion in the experimental interface.
+See [desktop integration](gpui-desktop-integration.md) and the [updated roadmap](gpui-roadmap.md) for the latest source coverage and remaining parity gates. The shared UI includes Projects, Processes, Storage, Launch sets and Settings/LAN status. Bulk cleanup and permanent purge require server validation and explicit confirmation. Both native and WASM targets use the same Rust views.
 
 ## Verification and release gates
 
-Executed on Linux (x86-64) on 2026-11-27: all seven Node backend test suites passed (`node --test tests/*.test.mjs`), including the GPUI MIME/CSP/path-isolation test and the API/LAN/cleanup tests. `cargo check --manifest-path gpui/Cargo.toml --all-targets` and `cargo test --manifest-path gpui/Cargo.toml --lib` passed (2/2 tests), and `cargo build --manifest-path gpui/Cargo.toml --release` produced a native binary. The WASM build, WASM runtime, fonts and rendering were **not** verified; the WASM test uses a minimal fixture module to check HTTP delivery only. Windows/macOS native builds and a graphical session were also not exercised. No `Cargo.lock`, WASM payload or font files are committed yet.
+The uploaded baseline recorded a successful Linux native build and 2 Rust tests. This later source update passed 10 Node backend tests and syntax transpilation of 30 TS/TSX files. Rust/Cargo and frontend dependencies are unavailable in the current implementation environment, so the modified native/WASM targets and full React build have not been verified. The uploaded Cargo.lock is retained and updated to include the already-locked serde dependency; `cargo check --locked` remains required. WASM payloads and font files are not included.
 
 Before replacing either compatibility client:
 

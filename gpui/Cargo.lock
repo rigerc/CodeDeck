@@ -869,6 +869,7 @@ dependencies = [
  "gloo-net",
  "gpui-kit",
  "reqwest",
+ "serde",
  "serde_json",
  "uuid",
  "wasm-bindgen",

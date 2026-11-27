@@ -143,3 +143,59 @@ test('GPUI WASM assets use scoped CSP and MIME without weakening the React front
     assert.equal((await get('/api/v1/state')).status, 403);
     assert.equal((await fetch(instance.url + '/gpui/', {headers:{Origin:'https://evil.example'}})).status,403);
 });
+
+test('desktop session metadata and bulk scans retain authorization and report per-project errors', async t => {
+    const f = await fixture(t);
+    const server = await createCodeDeckServer({port: 0, roots: [f.root], data: path.join(f.base, 'data')});
+    f.cleanup.server = server;
+    const {call, origin, token} = await client(server);
+    const session = await (await fetch(origin + '/api/v1/session')).json();
+    assert.equal(session.localAddress, origin);
+    assert.deepEqual(session.addresses, []);
+    assert.equal(session.lan, false);
+    await call('/state', 'PUT', {revision: 0, data: f.config});
+    assert.equal((await fetch(origin + '/api/v1/storage/scan-all', {method:'POST', headers:{Origin:origin,'Content-Type':'application/json'},body:'{}'})).status,403);
+    assert.equal((await fetch(origin + '/api/v1/storage/scan-all', {method:'POST', headers:{Origin:'https://evil.example','X-CodeDeck-Token':token,'Content-Type':'application/json'},body:'{}'})).status,403);
+    const result = await call('/storage/scan-all','POST',{},202);
+    assert.equal(result.results.length,1);
+    assert.equal(result.results[0].projectId,'p1');
+    assert.ok(result.results[0].job.id);
+    await until(async () => (await call('/storage/overview')).scans.length > 0);
+});
+
+test('managed desktop sidecar exits on parent pipe closure and releases data lock', async t => {
+    const f = await fixture(t);
+    const {spawn} = await import('node:child_process');
+    const {fileURLToPath} = await import('node:url');
+    const data = path.join(f.base, 'managed-data');
+    const child = spawn(process.execPath, [fileURLToPath(new URL('../server/index.mjs', import.meta.url)), '--root', f.root, '--data', data, '--port', '0', '--managed-stdin'], {stdio:['pipe','pipe','pipe']});
+    t.after(() => { if (child.exitCode === null) child.kill(); });
+    let output = '', errors = '';
+    child.stdout.on('data', b => output += b); child.stderr.on('data', b => errors += b);
+    await until(() => output.match(/CodeDeck: http:\/\/127\.0\.0\.1:\d+/));
+    const origin = output.match(/CodeDeck: (http:\/\/127\.0\.0\.1:\d+)/)[1];
+    assert.equal((await fetch(origin + '/api/v1/session')).status, 200);
+    child.stdin.end();
+    await until(() => child.exitCode !== null);
+    assert.equal(child.exitCode, 0, errors);
+    await assert.rejects(fs.access(path.join(data, 'server.lock')));
+});
+
+test('launch sets use registered projects and saved commands with explicit trust confirmation', async t => {
+    const f = await fixture(t);
+    f.config.projects[0].commands = [{id:'cmd',label:'hello',command:'node -e "console.log(42)"',env:{},imported:true,trusted:false}];
+    f.config.workspaces = [{id:'w',name:'test',actions:[{id:'a',type:'runCommand',projectId:'p1',commandId:'cmd',order:0,runMode:'sequence'}]}];
+    const server = await createCodeDeckServer({port:0, roots:[f.root], data:path.join(f.base,'data')});
+    f.cleanup.server = server;
+    const {call} = await client(server);
+    await call('/state','PUT',{revision:0,data:f.config});
+    await call('/workspaces/launch','POST',{id:'w'},400);
+    await call('/workspaces/launch','POST',{id:'w',confirm:'LAUNCH',revision:0},409);
+    const refused=await call('/workspaces/launch','POST',{id:'w',confirm:'LAUNCH',revision:1});
+    assert.equal(refused.results[0].status,'failed');
+    assert.equal((await call('/processes')).length,0);
+    const launched=await call('/workspaces/launch','POST',{id:'w',confirm:'LAUNCH',confirmTrusted:true,revision:1});
+    assert.equal(launched.results[0].status,'started');
+    const run=await until(async()=>{const p=(await call('/processes')).find(p=>p.workspaceId==='w');return p?.status==='success'&&p;});
+    assert.ok(run.logs.includes('42'));
+});

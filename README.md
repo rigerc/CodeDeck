@@ -258,3 +258,7 @@ CodeDeck is available under the [MIT License](LICENSE).
   <br>
   If CodeDeck helps your workflow, consider giving the repository a ⭐.
 </p>
+
+### GPUI desktop migration
+
+The shared native/WASM GPUI preview now includes storage management and basic project, process, Git, launch-set and settings workflows. See [desktop integration](docs/gpui-desktop-integration.md), [build instructions](docs/gpui-migration.md) and the [replacement roadmap](docs/gpui-roadmap.md). The compatibility React/Tauri UI remains available until the full parity gates pass.
