@@ -154,6 +154,39 @@ mod native {
 pub use native::{execute,validate_origin,subscribe};
 
 #[cfg(target_arch = "wasm32")]
+pub fn subscribe(origin: String) -> Result<std::sync::mpsc::Receiver<String>, String> {
+    use futures::{stream, StreamExt};
+    use gloo_net::eventsource::futures::EventSource;
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    wasm_bindgen_futures::spawn_local(async move {
+        let origin = origin.trim_end_matches('/').to_string();
+        loop {
+            let session: Result<Value, String> = async {
+                let resp = gloo_net::http::Request::get(&format!("{origin}/api/v1/session")).send().await.map_err(|e|e.to_string())?;
+                resp.json().await.map_err(|e|e.to_string())
+            }.await;
+            let Ok(s) = session else { let _ = tx.send("__reconnect__".into()); gloo_timers::future::TimeoutFuture::new(3000).await; continue; };
+            let Some(token) = s["token"].as_str() else { let _ = tx.send("__reconnect__".into()); gloo_timers::future::TimeoutFuture::new(3000).await; continue; };
+            let url = format!("{origin}/api/v1/events?token={token}");
+            let mut es = match EventSource::new(&url) { Ok(es) => es, Err(_) => { let _ = tx.send("__reconnect__".into()); gloo_timers::future::TimeoutFuture::new(3000).await; continue; } };
+            let subs: Result<Vec<_>, _> = ["state","processes","storage","process-output","process-exit"].into_iter().map(|t| es.subscribe(t)).collect();
+            let Ok(subs) = subs else { es.close(); let _ = tx.send("__reconnect__".into()); gloo_timers::future::TimeoutFuture::new(3000).await; continue; };
+            let mut events = stream::select_all(subs);
+            while let Some(msg) = events.next().await {
+                match msg {
+                    Ok(_) => { if tx.send("event".into()).is_err() { es.close(); return; } },
+                    Err(_) => break,
+                }
+            }
+            es.close();
+            if tx.send("__reconnect__".into()).is_err() { return; }
+            gloo_timers::future::TimeoutFuture::new(3000).await;
+        }
+    });
+    Ok(rx)
+}
+
+#[cfg(target_arch = "wasm32")]
 pub async fn execute(_origin: String, action: Action) -> Result<Snapshot, String> {
     use gloo_net::http::Request;
     async fn request(route: &str, method: &str, token: &str, body: Option<Value>) -> Result<Value,String> {

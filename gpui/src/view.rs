@@ -38,21 +38,14 @@ impl Dashboard {
         view._inputs.push(cx.subscribe_in(&view.entry,window,|_,_,event,_,cx|{if matches!(event,InputEvent::Change){cx.notify();}}));
         view.request(Action::Refresh,Response::Ordinary,cx);
         let executor=cx.background_executor().clone();
-        #[cfg(not(target_arch="wasm32"))]
         let sse = api::subscribe(origin.clone()).ok();
-        #[cfg(target_arch="wasm32")]
-        let sse: Option<()> = None;
         view._poll=Some(cx.spawn(async move |this,cx| {
             let mut ticks: u32 = 0;
             loop {
                 executor.timer(Duration::from_secs(2)).await;
                 ticks = ticks.wrapping_add(1);
-                #[cfg(not(target_arch="wasm32"))]
                 let mut should_refresh = sse.is_none();
-                #[cfg(not(target_arch="wasm32"))]
                 if let Some(rx) = &sse { while rx.try_recv().is_ok() { should_refresh = true; } }
-                #[cfg(target_arch="wasm32")]
-                let mut should_refresh = true;
                 if ticks % 15 == 0 { should_refresh = true; } // 30s heartbeat fallback
                 if should_refresh {
                     if this.update(cx,|v,cx| {if !v.busy && v.pending.is_none(){v.request(Action::Refresh,Response::Ordinary,cx);}}).is_err(){break;}

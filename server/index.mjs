@@ -435,7 +435,8 @@ export async function createCodeDeckServer(options = {}) {
         if (p === '/api/v1/session' && m === 'GET')
             return json(res, 200, { token, roots, lan, tls, addresses: lan ? localInterfaces.map(n => `${tls ? 'https' : 'http'}://${n.address}:${actualPort}`) : [], localAddress: `${tls ? 'https' : 'http'}://127.0.0.1:${actualPort}` });
         if (p.startsWith('/api/')) {
-            if (!equal(req.headers['x-codedeck-token'], token))
+            const queryToken = p === '/api/v1/events' && m === 'GET' ? u.searchParams.get('token') : null;
+            if (!equal(req.headers['x-codedeck-token'], token) && !equal(queryToken, token))
                 return json(res, 403, { error: 'Missing request token' });
             if (m === 'POST' || m === 'PUT') {
                 if (req.headers.origin !== origin)

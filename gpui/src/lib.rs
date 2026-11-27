@@ -47,7 +47,7 @@ mod browser {
             Theme::update(cx, |theme| {theme.font_family="Inter Variable".into();theme.mono_font_family="JetBrains Mono".into();});
             open_window(WindowOptions::default(),cx,|window,cx| cx.new(|cx| Dashboard::new(origin,window,cx))).expect("Open browser window");
         };
-        APP.with(|app| *app.borrow_mut() = Some(app.run_embedded(launch)));
+        APP.with(|cell| *cell.borrow_mut() = Some(app.run_embedded(launch)));
         Ok(())
     }
 }
